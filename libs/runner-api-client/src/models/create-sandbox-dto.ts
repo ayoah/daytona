@@ -25,6 +25,7 @@ export interface CreateSandboxDTO {
     'cpuQuota'?: number;
     'entrypoint'?: Array<string>;
     'env'?: { [key: string]: string; };
+    'exposeUdpPort'?: number;
     'fromVolumeId'?: string;
     'gpuQuota'?: number;
     'id': string;

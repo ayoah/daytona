@@ -569,11 +569,14 @@ export class SandboxService {
       // Resolve volume names to UUIDs before runner assignment, so invalid references fail fast
       const resolvedVolumes = await this.resolveVolumes(organization.id, createSandboxDto.volumes)
 
-      // GPU sandboxes are always ephemeral: they get exclusive ownership of a
-      // runner for their lifetime and are auto-deleted on first stop. Skip the
-      // warm-pool path entirely so we always provision a fresh container on a
-      // currently-unoccupied GPU runner.
-      if (gpu <= 0 && !linkedSandbox && (!createSandboxDto.volumes || createSandboxDto.volumes.length === 0)) {
+      // GPU, linked, volume-backed, and UDP-exposed sandboxes skip the warm pool so a
+      // fresh container with exact device/mount/port bindings is created on an eligible runner.
+      if (
+        gpu <= 0 &&
+        !linkedSandbox &&
+        !createSandboxDto.exposeUdpPort &&
+        (!createSandboxDto.volumes || createSandboxDto.volumes.length === 0)
+      ) {
         const skipWarmPool = (await this.redis.exists(`warm-pool:skip:${snapshot.id}`)) === 1
 
         if (!skipWarmPool) {
@@ -618,6 +621,12 @@ export class SandboxService {
           )
         }
 
+        if (createSandboxDto.exposeUdpPort && !(runner.udpPortCapacity && runner.udpPortCapacity > 0)) {
+          throw new BadRequestError(
+            `Runner ${runner.id} hosting linked sandbox does not have a UDP port pool enabled`,
+          )
+        }
+
         this.runnerService.assertRunnerCanHost(runner)
       } else {
         runner = await this.runnerService.getRandomAvailableRunner({
@@ -626,6 +635,7 @@ export class SandboxService {
           snapshotRef: snapshot.ref,
           gpu,
           gpuType,
+          requireUdpPort: !!createSandboxDto.exposeUdpPort,
         })
       }
 
@@ -672,8 +682,13 @@ export class SandboxService {
         sandbox.volumes = resolvedVolumes
       }
 
+      if (createSandboxDto.exposeUdpPort !== undefined) {
+        sandbox.exposeUdpPort = createSandboxDto.exposeUdpPort
+      }
+
       sandbox.runnerId = runner.id
       sandbox.linkedSandboxId = linkedSandbox?.id ?? null
+      sandbox.exposeUdpPort = createSandboxDto.exposeUdpPort ?? null
       sandbox.pending = true
 
       const insertedSandbox = await this.sandboxRepository.insert(sandbox)
@@ -933,6 +948,10 @@ export class SandboxService {
         sandbox.volumes = resolvedVolumes
       }
 
+      if (createSandboxDto.exposeUdpPort !== undefined) {
+        sandbox.exposeUdpPort = createSandboxDto.exposeUdpPort
+      }
+
       if (sandbox.sandboxClass !== SandboxClass.CONTAINER) {
         throw new BadRequestError('Declarative builds are only supported for container-class sandboxes')
       }
@@ -973,6 +992,7 @@ export class SandboxService {
           snapshotRef: buildInfoSnapshotRef,
           gpu: sandbox.gpu,
           gpuType: gpuTypePreferences ?? null,
+          requireUdpPort: !!sandbox.exposeUdpPort,
           ...(excludedRunnerIds.length > 0 && { excludedRunnerIds }),
           ...(declarativeBuildScoreThreshold !== undefined && {
             availabilityScoreThreshold: declarativeBuildScoreThreshold,

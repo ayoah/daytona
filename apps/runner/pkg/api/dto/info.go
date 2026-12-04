@@ -13,6 +13,8 @@ type RunnerMetrics struct {
 	CurrentAllocatedDiskGiB      float64 `json:"currentAllocatedDiskGiB"`
 	CurrentSnapshotCount         int     `json:"currentSnapshotCount"`
 	CurrentStartedSandboxes      int64   `json:"currentStartedSandboxes"`
+	UdpPortCapacity              int     `json:"udpPortCapacity,omitempty"`
+	UdpPublicHost                string  `json:"udpPublicHost,omitempty"`
 } //	@name	RunnerMetrics
 
 type RunnerServiceInfo struct {

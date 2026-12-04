@@ -240,6 +240,18 @@ export class Sandbox {
   @Column({ nullable: true })
   linkedSandboxId?: string | null
 
+  // Optional container UDP port to expose via the runner's host UDP port pool (e.g. 7777).
+  @Column({ type: 'int', nullable: true, name: 'expose_udp_port' })
+  exposeUdpPort?: number | null
+
+  // External "<public_host>:<host_port>" UDP endpoint assigned by the runner (e.g. NLB endpoint).
+  @Column({ type: 'character varying', nullable: true, name: 'udp_endpoint' })
+  udpEndpoint?: string | null
+
+  // Allocated host UDP port on the runner hosting this sandbox.
+  @Column({ type: 'int', nullable: true, name: 'udp_host_port' })
+  udpHostPort?: number | null
+
   constructor(params?: { region: string; name?: string }) {
     if (!params) return
     this.id = uuidv4()
@@ -432,6 +444,8 @@ export class Sandbox {
 
     if (this.state === SandboxState.DESTROYED || this.state === SandboxState.ARCHIVED) {
       changes.runnerId = null
+      changes.udpEndpoint = null
+      changes.udpHostPort = null
     }
 
     if (this.state === SandboxState.DESTROYED) {

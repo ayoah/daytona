@@ -108,6 +108,22 @@ export class RunnerHealthMetricsDto {
   @IsOptional()
   @IsString()
   gpuType?: string
+
+  @ApiPropertyOptional({
+    description: 'Total host UDP ports configured in the runner UDP port pool',
+    example: 500,
+  })
+  @IsOptional()
+  @IsNumber()
+  udpPortCapacity?: number
+
+  @ApiPropertyOptional({
+    description: 'Public host or NLB domain paired with the runner UDP port pool',
+    example: 'game-nlb.example.com',
+  })
+  @IsOptional()
+  @IsString()
+  udpPublicHost?: string
 }
 
 @ApiSchema({ name: 'RunnerServiceHealth' })

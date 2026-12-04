@@ -58,6 +58,8 @@ export interface RunnerMetrics {
   currentMemoryUsagePercentage?: number
   currentSnapshotCount?: number
   currentStartedSandboxes?: number
+  udpPortCapacity?: number
+  udpPublicHost?: string
 }
 
 export interface RunnerInfo {
@@ -68,6 +70,8 @@ export interface RunnerInfo {
 
 export interface StartSandboxResponse {
   daemonVersion: string
+  udpEndpoint?: string
+  udpHostPort?: number
 }
 
 export interface RunnerAdapter {

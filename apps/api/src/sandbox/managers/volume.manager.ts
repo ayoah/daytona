@@ -53,6 +53,10 @@ export class VolumeManager
     const secretAccessKey = this.configService.getOrThrow('s3.secretKey')
     this.skipTestConnection = this.configService.get('skipConnections')
 
+    // Default to virtual-hosted-style (forcePathStyle: false) for Aliyun OSS compatibility.
+    // Set S3_FORCE_PATH_STYLE=true when targeting MinIO or path-style S3 endpoints.
+    const forcePathStyle = process.env.S3_FORCE_PATH_STYLE === 'true'
+
     this.s3Client = new S3Client({
       endpoint: endpoint.startsWith('http') ? endpoint : `http://${endpoint}`,
       region,
@@ -60,7 +64,7 @@ export class VolumeManager
         accessKeyId,
         secretAccessKey,
       },
-      forcePathStyle: true,
+      forcePathStyle,
     })
   }
 
@@ -198,27 +202,30 @@ export class VolumeManager
 
       await this.s3Client.send(createBucketCommand)
 
-      await this.s3Client.send(
-        new PutBucketTaggingCommand({
-          Bucket: volume.getBucketName(),
-          Tagging: {
-            TagSet: [
-              {
-                Key: 'VolumeId',
-                Value: volume.id,
-              },
-              {
-                Key: 'OrganizationId',
-                Value: volume.organizationId,
-              },
-              {
-                Key: 'Environment',
-                Value: this.configService.get('environment'),
-              },
-            ],
-          },
-        }),
-      )
+      // Aliyun OSS rejects S3 PutBucketTagging with OperationNotSupported; skip unless explicitly enabled.
+      if (process.env.S3_ENABLE_BUCKET_TAGGING === 'true') {
+        await this.s3Client.send(
+          new PutBucketTaggingCommand({
+            Bucket: volume.getBucketName(),
+            Tagging: {
+              TagSet: [
+                {
+                  Key: 'VolumeId',
+                  Value: volume.id,
+                },
+                {
+                  Key: 'OrganizationId',
+                  Value: volume.organizationId,
+                },
+                {
+                  Key: 'Environment',
+                  Value: this.configService.get('environment'),
+                },
+              ],
+            },
+          }),
+        )
+      }
 
       // Refresh lock before final state update
       await this.redis.setex(lockKey, 30, '1')

@@ -39,6 +39,9 @@ interface SandboxListItemDtoFields {
   updatedAt?: string
   lastActivityAt?: string
   daemonVersion?: string
+  exposeUdpPort?: number
+  udpEndpoint?: string
+  udpHostPort?: number
 }
 
 @ApiSchema({ name: 'SandboxListItem' })
@@ -251,6 +254,30 @@ export class SandboxListItemDto {
   @IsOptional()
   daemonVersion?: string
 
+  @ApiPropertyOptional({
+    description: 'Container UDP port exposed via the runner UDP port pool',
+    example: 7777,
+    required: false,
+  })
+  @IsOptional()
+  exposeUdpPort?: number
+
+  @ApiPropertyOptional({
+    description: 'External "<public_host>:<host_port>" UDP endpoint assigned to this sandbox',
+    example: 'game-nlb.example.com:20003',
+    required: false,
+  })
+  @IsOptional()
+  udpEndpoint?: string
+
+  @ApiPropertyOptional({
+    description: 'Allocated host UDP port on the runner hosting this sandbox',
+    example: 20003,
+    required: false,
+  })
+  @IsOptional()
+  udpHostPort?: number
+
   @ApiProperty({
     description: 'The toolbox proxy URL for the sandbox',
     example: 'https://proxy.app.daytona.io/toolbox',
@@ -285,6 +312,9 @@ export class SandboxListItemDto {
     updatedAt,
     lastActivityAt,
     daemonVersion,
+    exposeUdpPort,
+    udpEndpoint,
+    udpHostPort,
   }: SandboxListItemDtoFields) {
     this.id = id
     this.organizationId = organizationId
@@ -313,6 +343,9 @@ export class SandboxListItemDto {
     this.updatedAt = updatedAt
     this.lastActivityAt = lastActivityAt
     this.daemonVersion = daemonVersion
+    this.exposeUdpPort = exposeUdpPort
+    this.udpEndpoint = udpEndpoint
+    this.udpHostPort = udpHostPort
     this.toolboxProxyUrl = ''
   }
 

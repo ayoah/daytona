@@ -76,6 +76,20 @@ export class RunnerDto {
   gpuType?: string
 
   @ApiPropertyOptional({
+    description: 'Total host UDP ports configured in the runner UDP port pool',
+    example: 500,
+  })
+  @IsOptional()
+  udpPortCapacity?: number
+
+  @ApiPropertyOptional({
+    description: 'Public host or NLB domain paired with the runner UDP port pool',
+    example: 'game-nlb.example.com',
+  })
+  @IsOptional()
+  udpPublicHost?: string
+
+  @ApiPropertyOptional({
     description: 'The sandbox class supported by this runner',
     enum: SandboxClass,
     enumName: 'SandboxClass',
@@ -236,6 +250,8 @@ export class RunnerDto {
       disk: runner.diskGiB,
       gpu: runner.gpu,
       gpuType: runner.gpuType,
+      udpPortCapacity: runner.udpPortCapacity ?? undefined,
+      udpPublicHost: runner.udpPublicHost ?? undefined,
       sandboxClass: runner.sandboxClass,
       runnerClass: RunnerClass.CONTAINER,
       currentCpuUsagePercentage: runner.currentCpuUsagePercentage,

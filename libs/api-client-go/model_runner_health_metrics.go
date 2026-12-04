@@ -49,6 +49,10 @@ type RunnerHealthMetrics struct {
 	Gpu *float32 `json:"gpu,omitempty"`
 	// GPU model name
 	GpuType *string `json:"gpuType,omitempty"`
+	// Total host UDP ports available in the runner UDP port pool
+	UdpPortCapacity *float32 `json:"udpPortCapacity,omitempty"`
+	// Public host or NLB endpoint for UDP port mappings on this runner
+	UdpPublicHost *string `json:"udpPublicHost,omitempty"`
 	AdditionalProperties map[string]interface{}
 }
 
@@ -435,6 +439,62 @@ func (o *RunnerHealthMetrics) SetGpuType(v string) {
 	o.GpuType = &v
 }
 
+// GetUdpPortCapacity returns the UdpPortCapacity field value if set, zero value otherwise.
+func (o *RunnerHealthMetrics) GetUdpPortCapacity() float32 {
+	if o == nil || IsNil(o.UdpPortCapacity) {
+		var ret float32
+		return ret
+	}
+	return *o.UdpPortCapacity
+}
+
+// GetUdpPortCapacityOk returns a tuple with the UdpPortCapacity field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *RunnerHealthMetrics) GetUdpPortCapacityOk() (*float32, bool) {
+	if o == nil || IsNil(o.UdpPortCapacity) {
+		return nil, false
+	}
+	return o.UdpPortCapacity, true
+}
+
+// HasUdpPortCapacity returns a boolean if a field has been set.
+func (o *RunnerHealthMetrics) HasUdpPortCapacity() bool {
+	return o != nil && !IsNil(o.UdpPortCapacity)
+}
+
+// SetUdpPortCapacity gets a reference to the given float32 and assigns it to the UdpPortCapacity field.
+func (o *RunnerHealthMetrics) SetUdpPortCapacity(v float32) {
+	o.UdpPortCapacity = &v
+}
+
+// GetUdpPublicHost returns the UdpPublicHost field value if set, zero value otherwise.
+func (o *RunnerHealthMetrics) GetUdpPublicHost() string {
+	if o == nil || IsNil(o.UdpPublicHost) {
+		var ret string
+		return ret
+	}
+	return *o.UdpPublicHost
+}
+
+// GetUdpPublicHostOk returns a tuple with the UdpPublicHost field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *RunnerHealthMetrics) GetUdpPublicHostOk() (*string, bool) {
+	if o == nil || IsNil(o.UdpPublicHost) {
+		return nil, false
+	}
+	return o.UdpPublicHost, true
+}
+
+// HasUdpPublicHost returns a boolean if a field has been set.
+func (o *RunnerHealthMetrics) HasUdpPublicHost() bool {
+	return o != nil && !IsNil(o.UdpPublicHost)
+}
+
+// SetUdpPublicHost gets a reference to the given string and assigns it to the UdpPublicHost field.
+func (o *RunnerHealthMetrics) SetUdpPublicHost(v string) {
+	o.UdpPublicHost = &v
+}
+
 func (o RunnerHealthMetrics) MarshalJSON() ([]byte, error) {
 	toSerialize,err := o.ToMap()
 	if err != nil {
@@ -462,6 +522,12 @@ func (o RunnerHealthMetrics) ToMap() (map[string]interface{}, error) {
 	}
 	if !IsNil(o.GpuType) {
 		toSerialize["gpuType"] = o.GpuType
+	}
+	if !IsNil(o.UdpPortCapacity) {
+		toSerialize["udpPortCapacity"] = o.UdpPortCapacity
+	}
+	if !IsNil(o.UdpPublicHost) {
+		toSerialize["udpPublicHost"] = o.UdpPublicHost
 	}
 
 	for key, value := range o.AdditionalProperties {
@@ -531,6 +597,8 @@ func (o *RunnerHealthMetrics) UnmarshalJSON(data []byte) (err error) {
 		delete(additionalProperties, "diskGiB")
 		delete(additionalProperties, "gpu")
 		delete(additionalProperties, "gpuType")
+		delete(additionalProperties, "udpPortCapacity")
+		delete(additionalProperties, "udpPublicHost")
 		o.AdditionalProperties = additionalProperties
 	}
 

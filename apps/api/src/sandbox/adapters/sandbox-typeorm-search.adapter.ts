@@ -203,6 +203,9 @@ export class SandboxTypeormSearchAdapter implements SandboxSearchAdapter {
         ? new Date(sandbox.lastActivityAt.lastActivityAt).toISOString()
         : undefined,
       daemonVersion: sandbox.daemonVersion,
+      exposeUdpPort: sandbox.exposeUdpPort ?? undefined,
+      udpEndpoint: sandbox.udpEndpoint ?? undefined,
+      udpHostPort: sandbox.udpHostPort ?? undefined,
     })
   }
 

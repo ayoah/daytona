@@ -187,6 +187,7 @@ export class RunnerAdapterV2 implements RunnerAdapter {
       regionId: sandbox.region,
       linkedSandboxId: sandbox.linkedSandboxId ?? undefined,
       sandboxClass: sandbox.sandboxClass,
+      exposeUdpPort: sandbox.exposeUdpPort ?? undefined,
     }
 
     await this.jobService.createJob(

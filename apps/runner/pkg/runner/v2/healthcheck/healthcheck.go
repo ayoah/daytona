@@ -158,6 +158,10 @@ func (s *Service) sendHealthcheck(ctx context.Context) error {
 			metrics.SetGpu(float32(c))
 			metrics.SetGpuType(s.docker.GpuType())
 		}
+		if cap := s.docker.UdpPortCapacity(); cap > 0 {
+			metrics.SetUdpPortCapacity(float32(cap))
+			metrics.SetUdpPublicHost(s.docker.UdpPublicHost())
+		}
 		healthcheck.SetMetrics(metrics)
 	}
 

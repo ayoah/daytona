@@ -49,6 +49,8 @@ func RunnerInfo(ctx *gin.Context) {
 			CurrentAllocatedDiskGiB:      float64(metrics.AllocatedDiskGiB),
 			CurrentSnapshotCount:         int(metrics.SnapshotCount),
 			CurrentStartedSandboxes:      int64(metrics.StartedSandboxCount),
+			UdpPortCapacity:              runnerInstance.Docker.UdpPortCapacity(),
+			UdpPublicHost:                runnerInstance.Docker.UdpPublicHost(),
 		},
 		AppVersion: internal.Version,
 	}

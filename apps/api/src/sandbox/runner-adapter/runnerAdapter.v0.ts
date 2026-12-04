@@ -231,16 +231,19 @@ export class RunnerAdapterV0 implements RunnerAdapter {
       regionId: sandbox.region,
       linkedSandboxId: sandbox.linkedSandboxId ?? undefined,
       sandboxClass: sandbox.sandboxClass,
+      exposeUdpPort: sandbox.exposeUdpPort ?? undefined,
     }
 
     const response = await this.sandboxApiClient.create(createSandboxDto)
 
-    if (!response?.data?.daemonVersion) {
+    if (!response?.data?.daemonVersion && !response?.data?.udpEndpoint) {
       return undefined
     }
 
     return {
-      daemonVersion: response.data.daemonVersion,
+      daemonVersion: response.data.daemonVersion ?? '',
+      udpEndpoint: response.data.udpEndpoint || undefined,
+      udpHostPort: response.data.udpHostPort || undefined,
     }
   }
 
@@ -251,12 +254,14 @@ export class RunnerAdapterV0 implements RunnerAdapter {
   ): Promise<StartSandboxResponse | undefined> {
     const response = await this.sandboxApiClient.start(sandboxId, authToken, metadata)
 
-    if (!response?.data?.daemonVersion) {
+    if (!response?.data?.daemonVersion && !response?.data?.udpEndpoint) {
       return undefined
     }
 
     return {
-      daemonVersion: response.data.daemonVersion,
+      daemonVersion: response.data.daemonVersion ?? '',
+      udpEndpoint: response.data.udpEndpoint || undefined,
+      udpHostPort: response.data.udpHostPort || undefined,
     }
   }
 

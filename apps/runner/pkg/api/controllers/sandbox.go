@@ -10,6 +10,7 @@ import (
 
 	"github.com/daytonaio/runner/pkg/api/dto"
 	"github.com/daytonaio/runner/pkg/common"
+	"github.com/daytonaio/runner/pkg/docker"
 	"github.com/daytonaio/runner/pkg/models/enums"
 	"github.com/daytonaio/runner/pkg/runner"
 	"github.com/gin-gonic/gin"
@@ -49,7 +50,7 @@ func Create(ctx *gin.Context) {
 		return
 	}
 
-	_, daemonVersion, err := runner.Docker.Create(ctx.Request.Context(), createSandboxDto)
+	result, err := runner.Docker.Create(ctx.Request.Context(), createSandboxDto)
 	if err != nil {
 		common.ContainerOperationCount.WithLabelValues("create", string(common.PrometheusOperationStatusFailure)).Inc()
 		ctx.Error(err)
@@ -59,7 +60,9 @@ func Create(ctx *gin.Context) {
 	common.ContainerOperationCount.WithLabelValues("create", string(common.PrometheusOperationStatusSuccess)).Inc()
 
 	ctx.JSON(http.StatusCreated, dto.StartSandboxResponse{
-		DaemonVersion: daemonVersion,
+		DaemonVersion: result.DaemonVersion,
+		UdpEndpoint:   result.UdpEndpoint,
+		UdpHostPort:   result.UdpHostPort,
 	})
 }
 
@@ -356,15 +359,21 @@ func Start(ctx *gin.Context) {
 		authToken = &tokenQuery
 	}
 
-	_, daemonVersion, err := runner.Docker.Start(ctx.Request.Context(), sandboxId, authToken, metadata)
+	startedContainer, daemonVersion, err := runner.Docker.Start(ctx.Request.Context(), sandboxId, authToken, metadata)
 	if err != nil {
 		ctx.Error(err)
 		return
 	}
 
-	ctx.JSON(http.StatusOK, dto.StartSandboxResponse{
+	resp := dto.StartSandboxResponse{
 		DaemonVersion: daemonVersion,
-	})
+	}
+	if udpAlloc := docker.ExtractUdpAllocation(startedContainer); udpAlloc != nil {
+		resp.UdpEndpoint = udpAlloc.Endpoint()
+		resp.UdpHostPort = udpAlloc.HostPort
+	}
+
+	ctx.JSON(http.StatusOK, resp)
 }
 
 // Stop 			godoc

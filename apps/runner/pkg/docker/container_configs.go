@@ -17,6 +17,7 @@ import (
 	"github.com/docker/docker/api/types/strslice"
 
 	"github.com/docker/docker/api/types/container"
+	"github.com/docker/go-connections/nat"
 )
 
 // Fixed sandbox slice applied to every GPU sandbox regardless of host size.
@@ -41,13 +42,13 @@ func isAndroidDeviceContainer(c *container.InspectResponse) bool {
 	return c.Config.Labels[androidDeviceLabel] == "true"
 }
 
-func (d *DockerClient) getContainerConfigs(sandboxDto dto.CreateSandboxDTO, image *image.InspectResponse, volumeMountPathBinds []string, gpuIndex *int) (*container.Config, *container.HostConfig, *network.NetworkingConfig, error) {
-	containerConfig, err := d.getContainerCreateConfig(sandboxDto, image, gpuIndex)
+func (d *DockerClient) getContainerConfigs(sandboxDto dto.CreateSandboxDTO, image *image.InspectResponse, volumeMountPathBinds []string, gpuIndex *int, udpAlloc *UdpAllocation) (*container.Config, *container.HostConfig, *network.NetworkingConfig, error) {
+	containerConfig, err := d.getContainerCreateConfig(sandboxDto, image, gpuIndex, udpAlloc)
 	if err != nil {
 		return nil, nil, nil, err
 	}
 
-	hostConfig, err := d.getContainerHostConfig(sandboxDto, volumeMountPathBinds, gpuIndex)
+	hostConfig, err := d.getContainerHostConfig(sandboxDto, volumeMountPathBinds, gpuIndex, udpAlloc)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -57,7 +58,7 @@ func (d *DockerClient) getContainerConfigs(sandboxDto dto.CreateSandboxDTO, imag
 	return containerConfig, hostConfig, networkingConfig, nil
 }
 
-func (d *DockerClient) getContainerCreateConfig(sandboxDto dto.CreateSandboxDTO, image *image.InspectResponse, gpuIndex *int) (*container.Config, error) {
+func (d *DockerClient) getContainerCreateConfig(sandboxDto dto.CreateSandboxDTO, image *image.InspectResponse, gpuIndex *int, udpAlloc *UdpAllocation) (*container.Config, error) {
 	if image == nil {
 		return nil, fmt.Errorf("image not found for sandbox: %s", sandboxDto.Id)
 	}
@@ -123,6 +124,18 @@ func (d *DockerClient) getContainerCreateConfig(sandboxDto dto.CreateSandboxDTO,
 		labels[GpuIndexLabel] = strconv.Itoa(*gpuIndex)
 	}
 
+	var exposedPorts nat.PortSet
+	if udpAlloc != nil {
+		labels[UdpHostPortLabel] = strconv.Itoa(udpAlloc.HostPort)
+		labels[UdpContainerPortLabel] = strconv.Itoa(udpAlloc.ContainerPort)
+		labels[UdpPublicHostLabel] = udpAlloc.PublicHost
+		udpPort, err := nat.NewPort("udp", strconv.Itoa(udpAlloc.ContainerPort))
+		if err != nil {
+			return nil, fmt.Errorf("invalid UDP container port %d: %w", udpAlloc.ContainerPort, err)
+		}
+		exposedPorts = nat.PortSet{udpPort: struct{}{}}
+	}
+
 	// Android-device sandboxes run the image's native entrypoint (e.g. the docker-android
 	// emulator bootstrap) and never host the daytona daemon. We mark the container with a
 	// label so the Start path can detect this later without needing the original DTO.
@@ -172,12 +185,13 @@ func (d *DockerClient) getContainerCreateConfig(sandboxDto dto.CreateSandboxDTO,
 		Entrypoint:   entrypoint,
 		Cmd:          cmd,
 		Labels:       labels,
+		ExposedPorts: exposedPorts,
 		AttachStdout: true,
 		AttachStderr: true,
 	}, nil
 }
 
-func (d *DockerClient) getContainerHostConfig(sandboxDto dto.CreateSandboxDTO, volumeMountPathBinds []string, gpuIndex *int) (*container.HostConfig, error) {
+func (d *DockerClient) getContainerHostConfig(sandboxDto dto.CreateSandboxDTO, volumeMountPathBinds []string, gpuIndex *int, udpAlloc *UdpAllocation) (*container.HostConfig, error) {
 	// Android-device sandboxes run on plain docker runtime, without the bundled
 	// daytona daemon, and require /dev/kvm to be mounted for emulator acceleration.
 	if sandboxDto.IsAndroidSandbox() {
@@ -250,6 +264,21 @@ func (d *DockerClient) getContainerHostConfig(sandboxDto dto.CreateSandboxDTO, v
 			Driver:    "cdi",
 			DeviceIDs: []string{fmt.Sprintf("nvidia.com/gpu=%d", *gpuIndex)},
 		}}
+	}
+
+	if udpAlloc != nil {
+		udpPort, err := nat.NewPort("udp", strconv.Itoa(udpAlloc.ContainerPort))
+		if err != nil {
+			return nil, fmt.Errorf("invalid UDP container port %d: %w", udpAlloc.ContainerPort, err)
+		}
+		hostConfig.PortBindings = nat.PortMap{
+			udpPort: []nat.PortBinding{
+				{
+					HostIP:   "0.0.0.0",
+					HostPort: strconv.Itoa(udpAlloc.HostPort),
+				},
+			},
+		}
 	}
 
 	return hostConfig, nil

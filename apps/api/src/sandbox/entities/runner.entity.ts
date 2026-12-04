@@ -66,6 +66,20 @@ export class Runner {
   gpuType: GpuType | null
 
   @Column({
+    type: 'int',
+    nullable: true,
+    name: 'udp_port_capacity',
+  })
+  udpPortCapacity: number | null
+
+  @Column({
+    type: 'character varying',
+    nullable: true,
+    name: 'udp_public_host',
+  })
+  udpPublicHost: string | null
+
+  @Column({
     type: 'character varying',
     default: SandboxClass.CONTAINER,
   })
@@ -222,6 +236,8 @@ export class Runner {
     this.appVersion = params.appVersion ?? null
     this.gpu = null
     this.gpuType = null
+    this.udpPortCapacity = null
+    this.udpPublicHost = null
     this.tags = params.tags ?? []
 
     if (this.apiVersion === '0') {

@@ -24,5 +24,7 @@ export interface RunnerMetrics {
     'currentMemoryUsagePercentage'?: number;
     'currentSnapshotCount'?: number;
     'currentStartedSandboxes'?: number;
+    'udpPortCapacity'?: number;
+    'udpPublicHost'?: string;
 }
 

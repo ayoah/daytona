@@ -12,6 +12,7 @@ import {
   IsNumber,
   IsBoolean,
   IsArray,
+  IsInt,
   Max,
   Min,
   ValidateNested,
@@ -221,4 +222,16 @@ export class CreateSandboxDto {
   @IsOptional()
   @IsString()
   linkedSandbox?: string
+
+  @ApiPropertyOptional({
+    description:
+      'Optional container UDP port to expose via the runner UDP port pool (e.g. 7777 for game servers).',
+    example: 7777,
+    type: 'integer',
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(65535)
+  exposeUdpPort?: number
 }

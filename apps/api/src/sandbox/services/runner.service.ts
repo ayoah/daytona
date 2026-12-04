@@ -314,6 +314,10 @@ export class RunnerService {
       runnerFilter.gpu = Or(IsNull(), Equal(0))
     }
 
+    if (params.requireUdpPort) {
+      runnerFilter.udpPortCapacity = MoreThanOrEqual(1)
+    }
+
     const excludedRunnerIds = new Set((params.excludedRunnerIds ?? []).filter((id): id is string => !!id))
 
     // A runner with runner.gpu = N can host up to N concurrent GPU sandboxes.
@@ -321,6 +325,14 @@ export class RunnerService {
     if (params.gpu > 0) {
       const fullRunnerIds = await this.getRunnersAtGpuCapacity()
       for (const id of fullRunnerIds) {
+        excludedRunnerIds.add(id)
+      }
+    }
+
+    // Skip runners whose UDP port pool is at capacity when a sandbox requests UDP exposure.
+    if (params.requireUdpPort) {
+      const fullUdpRunnerIds = await this.getRunnersAtUdpCapacity()
+      for (const id of fullUdpRunnerIds) {
         excludedRunnerIds.add(id)
       }
     }
@@ -411,6 +423,8 @@ export class RunnerService {
       diskGiB?: number
       gpu?: number
       gpuType?: string
+      udpPortCapacity?: number
+      udpPublicHost?: string
     },
     appVersion?: string,
   ): Promise<void> {
@@ -485,6 +499,12 @@ export class RunnerService {
           this.logger.warn(`Runner ${runnerId} reported unrecognized GPU type: "${metrics.gpuType}"`)
         }
         updateData.gpuType = normalized
+      }
+      if (metrics.udpPortCapacity !== undefined) {
+        updateData.udpPortCapacity = metrics.udpPortCapacity > 0 ? Math.floor(metrics.udpPortCapacity) : null
+      }
+      if (metrics.udpPublicHost !== undefined) {
+        updateData.udpPublicHost = metrics.udpPublicHost || null
       }
 
       updateData.availabilityScore = this.calculateAvailabilityScore(runnerId, {
@@ -989,6 +1009,30 @@ export class RunnerService {
     return rows.map((r) => r.runnerId).filter((id): id is string => !!id)
   }
 
+  /**
+   * Returns runner IDs whose configured UDP port pool is at capacity.
+   * Mirrors getRunnersAtGpuCapacity: every sandbox with expose_udp_port IS NOT NULL
+   * outside DESTROYED / ARCHIVED / BUILD_FAILED holds its host UDP port binding.
+   */
+  async getRunnersAtUdpCapacity(): Promise<string[]> {
+    const rows = await this.sandboxRepository
+      .createQueryBuilder('sandbox')
+      .innerJoin(Runner, 'runner', 'runner.id = sandbox.runnerId')
+      .select('sandbox.runnerId', 'runnerId')
+      .where('sandbox.runnerId IS NOT NULL')
+      .andWhere('sandbox.expose_udp_port IS NOT NULL')
+      .andWhere('runner.udp_port_capacity IS NOT NULL AND runner.udp_port_capacity > 0')
+      .andWhere('sandbox.state NOT IN (:...freeStates)', {
+        freeStates: [SandboxState.DESTROYED, SandboxState.ARCHIVED, SandboxState.BUILD_FAILED],
+      })
+      .groupBy('sandbox.runnerId')
+      .addGroupBy('runner.udp_port_capacity')
+      .having('COUNT(*) >= runner.udp_port_capacity')
+      .getRawMany()
+
+    return rows.map((r) => r.runnerId).filter((id): id is string => !!id)
+  }
+
   async getRunnersBySnapshotRef(ref: string): Promise<RunnerSnapshotDto[]> {
     const snapshotRunners = await this.snapshotRunnerRepository.find({
       where: {
@@ -1220,6 +1264,8 @@ export class GetRunnerParams {
    *    which iterates and returns a runner matching the first type with capacity.
    */
   gpuType: GpuType | GpuType[] | null
+  // When true, only consider runners with an enabled UDP port pool and free UDP port capacity.
+  requireUdpPort?: boolean
 }
 
 interface AvailabilityScoreParams {

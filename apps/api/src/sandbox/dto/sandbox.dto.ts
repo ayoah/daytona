@@ -305,6 +305,30 @@ export class SandboxDto {
   @IsOptional()
   linkedSandboxId?: string
 
+  @ApiPropertyOptional({
+    description: 'Container UDP port exposed via the runner UDP port pool',
+    example: 7777,
+    required: false,
+  })
+  @IsOptional()
+  exposeUdpPort?: number
+
+  @ApiPropertyOptional({
+    description: 'External "<public_host>:<host_port>" UDP endpoint assigned to this sandbox',
+    example: 'game-nlb.example.com:20003',
+    required: false,
+  })
+  @IsOptional()
+  udpEndpoint?: string
+
+  @ApiPropertyOptional({
+    description: 'Allocated host UDP port on the runner hosting this sandbox',
+    example: 20003,
+    required: false,
+  })
+  @IsOptional()
+  udpHostPort?: number
+
   @ApiProperty({
     description: 'The toolbox proxy URL for the sandbox',
     example: 'https://proxy.app.daytona.io/toolbox',
@@ -357,6 +381,9 @@ export class SandboxDto {
       daemonVersion: sandbox.daemonVersion,
       runnerId: sandbox.runnerId,
       linkedSandboxId: sandbox.linkedSandboxId ?? undefined,
+      exposeUdpPort: sandbox.exposeUdpPort ?? undefined,
+      udpEndpoint: sandbox.udpEndpoint ?? undefined,
+      udpHostPort: sandbox.udpHostPort ?? undefined,
       toolboxProxyUrl,
     }
   }

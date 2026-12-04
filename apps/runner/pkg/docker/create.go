@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"strings"
 	"time"
 
 	"github.com/containerd/errdefs"
@@ -18,12 +17,19 @@ import (
 	"github.com/daytonaio/runner/pkg/common"
 	"github.com/daytonaio/runner/pkg/models/enums"
 	"github.com/docker/docker/api/types/image"
-	v1 "github.com/opencontainers/image-spec/specs-go/v1"
 
 	common_errors "github.com/daytonaio/common-go/pkg/errors"
 )
 
-func (d *DockerClient) Create(ctx context.Context, sandboxDto dto.CreateSandboxDTO) (string, string, error) {
+// CreateSandboxResult captures the identifiers and runtime endpoints produced by DockerClient.Create.
+type CreateSandboxResult struct {
+	ContainerID   string
+	DaemonVersion string
+	UdpEndpoint   string
+	UdpHostPort   int
+}
+
+func (d *DockerClient) Create(ctx context.Context, sandboxDto dto.CreateSandboxDTO) (CreateSandboxResult, error) {
 	defer timer.Timer()()
 
 	startTime := time.Now()
@@ -36,7 +42,7 @@ func (d *DockerClient) Create(ctx context.Context, sandboxDto dto.CreateSandboxD
 
 	state, err := d.GetSandboxState(ctx, sandboxDto.Id)
 	if err != nil && state == enums.SandboxStateError {
-		return "", "", err
+		return CreateSandboxResult{}, err
 	}
 
 	if state == enums.SandboxStatePullingSnapshot {
@@ -56,13 +62,13 @@ func (d *DockerClient) Create(ctx context.Context, sandboxDto dto.CreateSandboxD
 		for state == enums.SandboxStatePullingSnapshot {
 			select {
 			case <-ctx.Done():
-				return "", "", ctx.Err()
+				return CreateSandboxResult{}, ctx.Err()
 			case <-timeout.C:
-				return "", "", common_errors.NewRequestTimeoutError(fmt.Errorf("timed out waiting for sandbox %s snapshot pull to complete", sandboxDto.Id))
+				return CreateSandboxResult{}, common_errors.NewRequestTimeoutError(fmt.Errorf("timed out waiting for sandbox %s snapshot pull to complete", sandboxDto.Id))
 			case <-ticker.C:
 				state, err = d.GetSandboxState(ctx, sandboxDto.Id)
 				if err != nil && state == enums.SandboxStateError {
-					return "", "", err
+					return CreateSandboxResult{}, err
 				}
 			}
 		}
@@ -71,18 +77,27 @@ func (d *DockerClient) Create(ctx context.Context, sandboxDto dto.CreateSandboxD
 	if state == enums.SandboxStateStarted || state == enums.SandboxStateStarting {
 		c, err := d.ContainerInspect(ctx, sandboxDto.Id)
 		if err != nil {
-			return "", "", err
+			return CreateSandboxResult{}, err
 		}
 
 		// Re-assert link-network wiring on retries so idempotent creates still end
 		// up with both sandboxes connected to the shared network.
 		if _, err := d.reconcileFollowerLinkNetwork(ctx, sandboxDto); err != nil {
-			return "", "", err
+			return CreateSandboxResult{}, err
 		}
 
 		containerIP := GetContainerIpAddress(ctx, c)
 		if containerIP == "" {
-			return "", "", errors.New("sandbox IP not found? Is the sandbox started?")
+			return CreateSandboxResult{}, errors.New("sandbox IP not found? Is the sandbox started?")
+		}
+
+		udpAlloc := ExtractUdpAllocation(c)
+		res := CreateSandboxResult{
+			ContainerID: sandboxDto.Id,
+		}
+		if udpAlloc != nil {
+			res.UdpEndpoint = udpAlloc.Endpoint()
+			res.UdpHostPort = udpAlloc.HostPort
 		}
 
 		// Android-device sandboxes do not run the daytona daemon; their readiness is
@@ -90,24 +105,25 @@ func (d *DockerClient) Create(ctx context.Context, sandboxDto dto.CreateSandboxD
 		// by branching on the inspected container label rather than the DTO.
 		if isAndroidDeviceContainer(c) {
 			if err := d.waitForAdbRunning(ctx, containerIP); err != nil {
-				return "", "", err
+				return CreateSandboxResult{}, err
 			}
-			return sandboxDto.Id, "", nil
+			return res, nil
 		}
 
 		daemonVersion, err := d.waitForDaemonRunning(ctx, containerIP, sandboxDto.AuthToken)
 		if err != nil {
-			return "", "", err
+			return CreateSandboxResult{}, err
 		}
 
-		return sandboxDto.Id, daemonVersion, nil
+		res.DaemonVersion = daemonVersion
+		return res, nil
 	}
 
 	if state == enums.SandboxStateStopped || state == enums.SandboxStateCreating {
 		// A follower whose first Create attempt crashed between ContainerCreate and
 		// NetworkConnect lands here on retry. Reconcile the link network BEFORE Start
 		if _, err := d.reconcileFollowerLinkNetwork(ctx, sandboxDto); err != nil {
-			return "", "", err
+			return CreateSandboxResult{}, err
 		}
 
 		metadata := maps.Clone(sandboxDto.Metadata)
@@ -120,12 +136,20 @@ func (d *DockerClient) Create(ctx context.Context, sandboxDto dto.CreateSandboxD
 				metadata["volumes"] = string(volumesJSON)
 			}
 		}
-		_, daemonVersion, err := d.Start(ctx, sandboxDto.Id, sandboxDto.AuthToken, metadata)
+		startedContainer, daemonVersion, err := d.Start(ctx, sandboxDto.Id, sandboxDto.AuthToken, metadata)
 		if err != nil {
-			return "", "", err
+			return CreateSandboxResult{}, err
 		}
 
-		return sandboxDto.Id, daemonVersion, nil
+		res := CreateSandboxResult{
+			ContainerID:   sandboxDto.Id,
+			DaemonVersion: daemonVersion,
+		}
+		if udpAlloc := ExtractUdpAllocation(startedContainer); udpAlloc != nil {
+			res.UdpEndpoint = udpAlloc.Endpoint()
+			res.UdpHostPort = udpAlloc.HostPort
+		}
+		return res, nil
 	}
 
 	// Validate linked-sandbox preconditions and prep the shared network before we
@@ -135,25 +159,25 @@ func (d *DockerClient) Create(ctx context.Context, sandboxDto dto.CreateSandboxD
 	// ContainerCreate below.
 	linkedOwnerId, err := d.prepareLinkedSandboxNetwork(ctx, sandboxDto)
 	if err != nil {
-		return "", "", err
+		return CreateSandboxResult{}, err
 	}
 
 	image, err := d.PullImage(ctx, sandboxDto.Snapshot, sandboxDto.Registry, &sandboxDto.Id)
 	if err != nil {
-		return "", "", err
+		return CreateSandboxResult{}, err
 	}
 
 	err = d.validateImageArchitecture(image)
 	if err != nil {
 		d.logger.ErrorContext(ctx, "Failed to validate image architecture", "error", err)
-		return "", "", err
+		return CreateSandboxResult{}, err
 	}
 
 	volumeMountPathBinds := make([]string, 0)
 	if sandboxDto.Volumes != nil {
 		volumeMountPathBinds, err = d.getVolumesMountPathBinds(ctx, sandboxDto.Volumes)
 		if err != nil {
-			return "", "", err
+			return CreateSandboxResult{}, err
 		}
 	}
 
@@ -170,7 +194,7 @@ func (d *DockerClient) Create(ctx context.Context, sandboxDto dto.CreateSandboxD
 	if d.gpuEnabled && sandboxDto.GpuQuota > 0 {
 		idx, release, err := d.gpuAllocator.Acquire(ctx, d)
 		if err != nil {
-			return "", "", err
+			return CreateSandboxResult{}, err
 		}
 		releaseGpu = release
 		// Safety net: if anything between here and the explicit release
@@ -183,29 +207,54 @@ func (d *DockerClient) Create(ctx context.Context, sandboxDto dto.CreateSandboxD
 		gpuIndex = &idx
 	}
 
-	containerConfig, hostConfig, networkingConfig, err := d.getContainerConfigs(sandboxDto, image, volumeMountPathBinds, gpuIndex)
-	if err != nil {
-		return "", "", err
+	var (
+		udpAlloc   *UdpAllocation
+		releaseUdp func()
+	)
+	if sandboxDto.ExposeUdpPort != nil && *sandboxDto.ExposeUdpPort > 0 {
+		alloc, release, err := d.udpAllocator.Acquire(ctx, d, *sandboxDto.ExposeUdpPort)
+		if err != nil {
+			return CreateSandboxResult{}, err
+		}
+		releaseUdp = release
+		defer func() {
+			if releaseUdp != nil {
+				releaseUdp()
+			}
+		}()
+		udpAlloc = alloc
 	}
 
-	c, err := d.apiClient.ContainerCreate(ctx, containerConfig, hostConfig, networkingConfig, &v1.Platform{
-		Architecture: "amd64",
-		OS:           "linux",
-	}, sandboxDto.Id)
+	containerConfig, hostConfig, networkingConfig, err := d.getContainerConfigs(sandboxDto, image, volumeMountPathBinds, gpuIndex, udpAlloc)
+	if err != nil {
+		return CreateSandboxResult{}, err
+	}
+
+	c, err := d.apiClient.ContainerCreate(ctx, containerConfig, hostConfig, networkingConfig, TargetOCIPlatform(), sandboxDto.Id)
 	if err != nil {
 		// Container already exists and is being created by another process
 		if errdefs.IsConflict(err) {
-			return sandboxDto.Id, "", nil
+			res := CreateSandboxResult{ContainerID: sandboxDto.Id}
+			if existing, inspectErr := d.ContainerInspect(ctx, sandboxDto.Id); inspectErr == nil {
+				if existingUdp := ExtractUdpAllocation(existing); existingUdp != nil {
+					res.UdpEndpoint = existingUdp.Endpoint()
+					res.UdpHostPort = existingUdp.HostPort
+				}
+			}
+			return res, nil
 		}
-		return "", "", err
+		return CreateSandboxResult{}, err
 	}
 
-	// Container with the daytona.gpu_index label now exists; concurrent
-	// allocator scans will see it, so the mutex can be released even though
-	// Start() has not run yet.
+	// Container with the daytona.gpu_index / daytona.udp_host_port labels now exists;
+	// concurrent allocator scans will see them, so the mutexes can be released before Start().
 	if releaseGpu != nil {
 		releaseGpu()
 		releaseGpu = nil
+	}
+	if releaseUdp != nil {
+		releaseUdp()
+		releaseUdp = nil
 	}
 
 	// Attach the follower to the owner's link network before it starts so DNS
@@ -219,22 +268,31 @@ func (d *DockerClient) Create(ctx context.Context, sandboxDto dto.CreateSandboxD
 	if linkedOwnerId != "" {
 		if !sandboxDto.IsAndroidSandbox() {
 			if err := d.connectFollowerToLinkNetwork(ctx, linkedOwnerId, sandboxDto.Id, sandboxDto.Name); err != nil {
-				return "", "", err
+				return CreateSandboxResult{}, err
 			}
 		} else {
 			d.clearLinkNetworkIsolation(ctx, linkedOwnerId)
 		}
 	}
 
+	res := CreateSandboxResult{
+		ContainerID: c.ID,
+	}
+	if udpAlloc != nil {
+		res.UdpEndpoint = udpAlloc.Endpoint()
+		res.UdpHostPort = udpAlloc.HostPort
+	}
+
 	// Skip starting the container if explicitly requested
 	if sandboxDto.SkipStart != nil && *sandboxDto.SkipStart {
-		return c.ID, "", nil
+		return res, nil
 	}
 
 	runningContainer, daemonVersion, err := d.Start(ctx, sandboxDto.Id, sandboxDto.AuthToken, sandboxDto.Metadata)
 	if err != nil {
-		return "", "", err
+		return CreateSandboxResult{}, err
 	}
+	res.DaemonVersion = daemonVersion
 
 	containerShortId := runningContainer.ID[:12]
 
@@ -264,7 +322,7 @@ func (d *DockerClient) Create(ctx context.Context, sandboxDto dto.CreateSandboxD
 		}()
 	}
 
-	return c.ID, daemonVersion, nil
+	return res, nil
 }
 
 func (p *DockerClient) validateImageArchitecture(image *image.InspectResponse) error {
@@ -274,14 +332,9 @@ func (p *DockerClient) validateImageArchitecture(image *image.InspectResponse) e
 		return fmt.Errorf("image not found")
 	}
 
-	arch := strings.ToLower(image.Architecture)
-	validArchs := []string{"amd64", "x86_64"}
-
-	for _, validArch := range validArchs {
-		if arch == validArch {
-			return nil
-		}
+	if IsCompatibleImageArch(image.Architecture) {
+		return nil
 	}
 
-	return common_errors.NewConflictError(fmt.Errorf("image %s architecture (%s) is not x64 compatible", image.ID, image.Architecture))
+	return common_errors.NewConflictError(incompatibleArchError(image.ID, image.Architecture))
 }

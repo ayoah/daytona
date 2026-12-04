@@ -41,6 +41,8 @@ export abstract class SandboxAction {
     backupState?: BackupState,
     recoverable?: boolean,
     prevRunnerId?: string | null | undefined,
+    udpEndpoint?: string | null | undefined,
+    udpHostPort?: number | null | undefined,
   ) {
     //  check if the lock code is still valid
     const lockKey = getStateChangeLockKey(sandbox.id)
@@ -107,6 +109,14 @@ export abstract class SandboxAction {
 
     if (recoverable !== undefined) {
       updateData.recoverable = recoverable
+    }
+
+    if (udpEndpoint !== undefined) {
+      updateData.udpEndpoint = udpEndpoint
+    }
+
+    if (udpHostPort !== undefined) {
+      updateData.udpHostPort = udpHostPort
     }
 
     await this.sandboxRepository.update(sandbox.id, { updateData, entity: sandbox })

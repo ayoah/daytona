@@ -67,6 +67,10 @@ type Config struct {
 	BuildEngine                        string        `envconfig:"BUILD_ENGINE" default:"buildkit" validate:"oneof=buildkit legacy"`
 	ForceSnapshotRemoval               bool          `envconfig:"FORCE_SNAPSHOT_REMOVAL" default:"true"`
 	MountKvmToAndroidSandbox           bool          `envconfig:"MOUNT_KVM_TO_ANDROID_SANDBOX" default:"false"`
+	UdpPortPoolEnabled                 bool          `envconfig:"UDP_PORT_POOL_ENABLED" default:"false"`
+	UdpPublicHost                      string        `envconfig:"UDP_PUBLIC_HOST" validate:"omitempty,hostname|ip"`
+	UdpPortStart                       int           `envconfig:"UDP_PORT_START" default:"0"`
+	UdpPortEnd                         int           `envconfig:"UDP_PORT_END" default:"0"`
 }
 
 var DEFAULT_API_PORT int = 8080
@@ -119,6 +123,15 @@ func GetConfig() (*Config, error) {
 			return nil, err
 		}
 		config.Domain = ip.String()
+	}
+
+	if config.UdpPortPoolEnabled {
+		if strings.TrimSpace(config.UdpPublicHost) == "" {
+			return nil, fmt.Errorf("UDP_PUBLIC_HOST is required when UDP_PORT_POOL_ENABLED=true")
+		}
+		if config.UdpPortStart < 1024 || config.UdpPortStart > config.UdpPortEnd || config.UdpPortEnd > 65535 {
+			return nil, fmt.Errorf("invalid UDP port range %d-%d (must satisfy 1024 <= start <= end <= 65535)", config.UdpPortStart, config.UdpPortEnd)
+		}
 	}
 
 	return config, nil

@@ -127,7 +127,12 @@ func run() int {
 	}
 	defer netRulesManager.Stop()
 
-	daemonPath, err := daemon.WriteStaticBinary("daemon-amd64")
+	daemonName := "daemon-" + docker.TargetLinuxArch()
+	daemonPath, err := daemon.WriteStaticBinary(daemonName)
+	if err != nil && daemonName != "daemon-amd64" {
+		logger.Warn("Target arch daemon binary not embedded, falling back to daemon-amd64", "target", daemonName, "error", err)
+		daemonPath, err = daemon.WriteStaticBinary("daemon-amd64")
+	}
 	if err != nil {
 		logger.Error("Error writing daemon binary", "error", err)
 		return 2
@@ -169,6 +174,10 @@ func run() int {
 		InterSandboxNetworkEnabled:   cfg.InterSandboxNetworkEnabled,
 		GpuEnabled:                   cfg.GpuEnabled,
 		MountKvmToAndroidSandbox:     cfg.MountKvmToAndroidSandbox,
+		UdpPortPoolEnabled:           cfg.UdpPortPoolEnabled,
+		UdpPublicHost:                cfg.UdpPublicHost,
+		UdpPortStart:                 cfg.UdpPortStart,
+		UdpPortEnd:                   cfg.UdpPortEnd,
 	})
 	if err != nil {
 		logger.Error("Error creating Docker client wrapper", "error", err)

@@ -47,6 +47,10 @@ type DockerClientConfig struct {
 	InterSandboxNetworkEnabled   bool
 	GpuEnabled                   bool
 	MountKvmToAndroidSandbox     bool
+	UdpPortPoolEnabled           bool
+	UdpPublicHost                string
+	UdpPortStart                 int
+	UdpPortEnd                   int
 }
 
 func NewDockerClient(ctx context.Context, config DockerClientConfig) (*DockerClient, error) {
@@ -167,9 +171,21 @@ func NewDockerClient(ctx context.Context, config DockerClientConfig) (*DockerCli
 		gpuCount:                     gpuCount,
 		gpuType:                      gpuType,
 		gpuAllocator:                 newGpuAllocator(gpuCount),
+		udpAllocator:                 newUdpAllocator(config.UdpPortPoolEnabled, config.UdpPublicHost, config.UdpPortStart, config.UdpPortEnd),
 		filesystem:                   filesystem,
 		mountKvmToAndroidSandbox:     config.MountKvmToAndroidSandbox,
 	}, nil
+}
+
+// UdpPortCapacity returns the total number of host UDP ports configured on this runner.
+// Returns 0 when the UDP port pool is disabled.
+func (d *DockerClient) UdpPortCapacity() int {
+	return d.udpAllocator.Capacity()
+}
+
+// UdpPublicHost returns the public host/NLB address paired with the runner's UDP port pool.
+func (d *DockerClient) UdpPublicHost() string {
+	return d.udpAllocator.PublicHost()
 }
 
 // GpuCount returns the number of NVIDIA GPUs detected on the host at startup.
@@ -227,5 +243,6 @@ type DockerClient struct {
 	gpuCount                     int
 	gpuType                      string
 	gpuAllocator                 *gpuAllocator
+	udpAllocator                 *udpAllocator
 	mountKvmToAndroidSandbox     bool
 }

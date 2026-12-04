@@ -152,6 +152,12 @@ export class JobStateHandlerService {
         if (metadata?.daemonVersion && typeof metadata.daemonVersion === 'string') {
           updateData.daemonVersion = metadata.daemonVersion
         }
+        if (metadata?.udpEndpoint && typeof metadata.udpEndpoint === 'string') {
+          updateData.udpEndpoint = metadata.udpEndpoint
+        }
+        if (metadata?.udpHostPort && typeof metadata.udpHostPort === 'number') {
+          updateData.udpHostPort = metadata.udpHostPort
+        }
       } else if (job.status === JobStatus.FAILED) {
         this.logger.error(`CREATE_SANDBOX job ${job.id} failed for sandbox ${sandboxId}: ${job.errorMessage}`)
         updateData.state = SandboxState.ERROR
@@ -196,6 +202,12 @@ export class JobStateHandlerService {
         const metadata = job.getResultMetadata()
         if (metadata?.daemonVersion && typeof metadata.daemonVersion === 'string') {
           updateData.daemonVersion = metadata.daemonVersion
+        }
+        if (metadata?.udpEndpoint && typeof metadata.udpEndpoint === 'string') {
+          updateData.udpEndpoint = metadata.udpEndpoint
+        }
+        if (metadata?.udpHostPort && typeof metadata.udpHostPort === 'number') {
+          updateData.udpHostPort = metadata.udpHostPort
         }
       } else if (job.status === JobStatus.FAILED) {
         this.logger.error(`START_SANDBOX job ${job.id} failed for sandbox ${sandboxId}: ${job.errorMessage}`)

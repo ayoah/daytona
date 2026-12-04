@@ -16,5 +16,7 @@
 
 export interface StartSandboxResponse {
     'daemonVersion'?: string;
+    'udpEndpoint'?: string;
+    'udpHostPort'?: number;
 }
 

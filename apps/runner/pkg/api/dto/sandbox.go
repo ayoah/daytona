@@ -38,6 +38,10 @@ type CreateSandboxDTO struct {
 	// LinkedSandboxId identifies an existing sandbox this sandbox should be co-located with.
 	// When set, the runner should attach both sandboxes to a shared local network so they can communicate.
 	LinkedSandboxId *string `json:"linkedSandboxId,omitempty"`
+
+	// ExposeUdpPort optionally maps the specified container UDP port (e.g. 7777) to a host UDP port
+	// allocated from the runner's configured UDP port pool.
+	ExposeUdpPort *int `json:"exposeUdpPort,omitempty"`
 } //	@name	CreateSandboxDTO
 
 func (c *CreateSandboxDTO) IsAndroidSandbox() bool {
@@ -89,6 +93,8 @@ type IsRecoverableResponse struct {
 } //	@name	IsRecoverableResponse
 type StartSandboxResponse struct {
 	DaemonVersion string `json:"daemonVersion"`
+	UdpEndpoint   string `json:"udpEndpoint,omitempty"`
+	UdpHostPort   int    `json:"udpHostPort,omitempty"`
 } //	@name	StartSandboxResponse
 
 type StopSandboxDTO struct {

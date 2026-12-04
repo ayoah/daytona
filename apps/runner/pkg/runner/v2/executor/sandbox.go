@@ -12,6 +12,7 @@ import (
 	apiclient "github.com/daytonaio/daytona/libs/api-client-go"
 	"github.com/daytonaio/runner/pkg/api/dto"
 	"github.com/daytonaio/runner/pkg/common"
+	"github.com/daytonaio/runner/pkg/docker"
 )
 
 func (e *Executor) createSandbox(ctx context.Context, job *apiclient.Job) (any, error) {
@@ -21,7 +22,7 @@ func (e *Executor) createSandbox(ctx context.Context, job *apiclient.Job) (any, 
 		return nil, fmt.Errorf("failed to unmarshal payload: %w", err)
 	}
 
-	_, daemonVersion, err := e.docker.Create(ctx, createSandboxDto)
+	result, err := e.docker.Create(ctx, createSandboxDto)
 	if err != nil {
 		common.ContainerOperationCount.WithLabelValues("create", string(common.PrometheusOperationStatusFailure)).Inc()
 		return nil, common.FormatRecoverableError(err)
@@ -30,7 +31,9 @@ func (e *Executor) createSandbox(ctx context.Context, job *apiclient.Job) (any, 
 	common.ContainerOperationCount.WithLabelValues("create", string(common.PrometheusOperationStatusSuccess)).Inc()
 
 	return dto.StartSandboxResponse{
-		DaemonVersion: daemonVersion,
+		DaemonVersion: result.DaemonVersion,
+		UdpEndpoint:   result.UdpEndpoint,
+		UdpHostPort:   result.UdpHostPort,
 	}, nil
 }
 
@@ -41,14 +44,20 @@ func (e *Executor) startSandbox(ctx context.Context, job *apiclient.Job) (any, e
 		return nil, fmt.Errorf("failed to unmarshal payload: %w", err)
 	}
 
-	_, daemonVersion, err := e.docker.Start(ctx, job.ResourceId, payload.AuthToken, payload.Metadata)
+	startedContainer, daemonVersion, err := e.docker.Start(ctx, job.ResourceId, payload.AuthToken, payload.Metadata)
 	if err != nil {
 		return nil, common.FormatRecoverableError(err)
 	}
 
-	return dto.StartSandboxResponse{
+	resp := dto.StartSandboxResponse{
 		DaemonVersion: daemonVersion,
-	}, nil
+	}
+	if udpAlloc := docker.ExtractUdpAllocation(startedContainer); udpAlloc != nil {
+		resp.UdpEndpoint = udpAlloc.Endpoint()
+		resp.UdpHostPort = udpAlloc.HostPort
+	}
+
+	return resp, nil
 }
 
 func (e *Executor) stopSandbox(ctx context.Context, job *apiclient.Job) (any, error) {

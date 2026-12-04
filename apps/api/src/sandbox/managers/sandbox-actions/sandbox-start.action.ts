@@ -191,6 +191,7 @@ export class SandboxStartAction extends SandboxAction {
         snapshotRef: snapshotRef,
         gpu: sandbox.gpu,
         gpuType: sandbox.gpuType ?? null,
+        requireUdpPort: !!sandbox.exposeUdpPort,
         ...(buildInfoOverloadedRunnerIds.length > 0 && { excludedRunnerIds: buildInfoOverloadedRunnerIds }),
         ...(isBuild &&
           declarativeBuildScoreThreshold !== undefined && {
@@ -229,6 +230,10 @@ export class SandboxStartAction extends SandboxAction {
           continue
         }
       } else if (runner.gpu !== null && runner.gpu > 0) {
+        continue
+      }
+
+      if (sandbox.exposeUdpPort && !(runner.udpPortCapacity && runner.udpPortCapacity > 0)) {
         continue
       }
 
@@ -275,6 +280,7 @@ export class SandboxStartAction extends SandboxAction {
         sandboxClass: sandbox.sandboxClass,
         gpu: sandbox.gpu,
         gpuType: sandbox.gpuType ?? null,
+        requireUdpPort: !!sandbox.exposeUdpPort,
         excludedRunnerIds: excludedRunnerIds,
         ...(isBuild &&
           declarativeBuildScoreThreshold !== undefined && {
@@ -456,7 +462,19 @@ export class SandboxStartAction extends SandboxAction {
       this.configService.get('otelCollector.endpointUrl'),
     )
 
-    await this.updateSandboxState(sandbox, SandboxState.CREATING, lockCode, undefined, undefined, result?.daemonVersion)
+    await this.updateSandboxState(
+      sandbox,
+      SandboxState.CREATING,
+      lockCode,
+      undefined,
+      undefined,
+      result?.daemonVersion,
+      undefined,
+      undefined,
+      undefined,
+      result?.udpEndpoint,
+      result?.udpHostPort,
+    )
     //  sync states again immediately for sandbox
     return SYNC_AGAIN
   }
@@ -495,6 +513,7 @@ export class SandboxStartAction extends SandboxAction {
             sandboxClass: sandbox.sandboxClass,
             gpu: sandbox.gpu,
             gpuType: sandbox.gpuType ?? null,
+            requireUdpPort: !!sandbox.exposeUdpPort,
           })
           const lessUsedRunners = availableRunners.filter((runner) => runner.id !== originalRunnerId)
 
@@ -766,6 +785,7 @@ export class SandboxStartAction extends SandboxAction {
           excludedRunnerIds,
           gpu: sandbox.gpu,
           gpuType: sandbox.gpuType ?? null,
+          requireUdpPort: !!sandbox.exposeUdpPort,
         })
       : []
     if (runnersWithBaseSnapshot.length > 0) {
@@ -778,6 +798,7 @@ export class SandboxStartAction extends SandboxAction {
         excludedRunnerIds,
         gpu: sandbox.gpu,
         gpuType: sandbox.gpuType ?? null,
+        requireUdpPort: !!sandbox.exposeUdpPort,
       })
     }
 
@@ -885,7 +906,7 @@ export class SandboxStartAction extends SandboxAction {
       sandboxName: sandbox.name,
     }
 
-    await runnerAdapter.createSandbox(
+    const restoreResult = await runnerAdapter.createSandbox(
       sandbox,
       validBackup,
       registry,
@@ -893,6 +914,21 @@ export class SandboxStartAction extends SandboxAction {
       metadata,
       this.configService.get('otelCollector.endpointUrl'),
     )
+    if (restoreResult?.udpEndpoint || restoreResult?.udpHostPort) {
+      await this.updateSandboxState(
+        sandbox,
+        SandboxState.RESTORING,
+        lockCode,
+        undefined,
+        undefined,
+        restoreResult.daemonVersion,
+        undefined,
+        undefined,
+        undefined,
+        restoreResult.udpEndpoint,
+        restoreResult.udpHostPort,
+      )
+    }
     return null
   }
 

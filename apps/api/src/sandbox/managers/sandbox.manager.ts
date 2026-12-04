@@ -392,6 +392,7 @@ export class SandboxManager implements TrackableJobExecutions, OnApplicationShut
             availabilityScoreThreshold: startScoreThreshold,
             gpu: sandbox.gpu,
             gpuType: sandbox.gpuType ?? null,
+            requireUdpPort: !!sandbox.exposeUdpPort,
           })
 
           await this.migrateSandbox(sandbox, runner.id, targetRunner.id)
