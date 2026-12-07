@@ -12,8 +12,8 @@ import { Cron, CronExpression, SchedulerRegistry } from '@nestjs/schedule'
 import {
   S3Client,
   CreateBucketCommand,
-  HeadBucketCommand,
   ListBucketsCommand,
+  ListObjectsV2Command,
   PutBucketTaggingCommand,
 } from '@aws-sdk/client-s3'
 import { InjectRedis } from '@nestjs-modules/ioredis'
@@ -139,10 +139,16 @@ export class VolumeManager
     }
   }
 
+  private async verifyBucketAccessible(bucket: string): Promise<void> {
+    // Use ListObjectsV2(MaxKeys=1) instead of HeadBucket because Aliyun OSS requires
+    // oss:GetBucketInfo for HeadBucket while mount-s3 only needs oss:ListObjects.
+    await this.s3Client.send(new ListObjectsV2Command({ Bucket: bucket, MaxKeys: 1 }))
+  }
+
   private async testConnection() {
     try {
       if (this.sharedBucket) {
-        await this.s3Client.send(new HeadBucketCommand({ Bucket: this.sharedBucket }))
+        await this.verifyBucketAccessible(this.sharedBucket)
         this.logger.debug(`Successfully verified shared volume S3 bucket: ${this.sharedBucket}`)
         return
       }
@@ -244,11 +250,11 @@ export class VolumeManager
 
       const externalTarget = this.externalBuckets.get(volume.name)
       if (externalTarget) {
-        // External pre-created bucket mode: verify bucket exists; never create a new bucket.
-        await this.s3Client.send(new HeadBucketCommand({ Bucket: externalTarget.bucketName }))
+        // External pre-created bucket mode: verify bucket is readable; never create a new bucket.
+        await this.verifyBucketAccessible(externalTarget.bucketName)
       } else if (this.sharedBucket) {
-        // Shared-bucket mode: never create per-volume buckets; verify the pre-created bucket exists.
-        await this.s3Client.send(new HeadBucketCommand({ Bucket: this.sharedBucket }))
+        // Shared-bucket mode: never create per-volume buckets; verify the pre-created bucket is readable.
+        await this.verifyBucketAccessible(this.sharedBucket)
       } else {
         // Create bucket in Minio/S3
         const createBucketCommand = new CreateBucketCommand({
