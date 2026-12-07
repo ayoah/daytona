@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -21,6 +22,46 @@ import (
 )
 
 const volumeMountPrefix = "daytona-volume-"
+
+var validS3BucketNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$`)
+
+type volumeMountTarget struct {
+	volumeIdPrefixed string
+	mountPath        string
+	bucketName       string
+	bucketPrefix     string
+}
+
+func validateExternalBucketSpec(bucketName, bucketPrefix *string) (string, string, error) {
+	if bucketName == nil || strings.TrimSpace(*bucketName) == "" {
+		return "", "", nil
+	}
+	b := strings.TrimSpace(*bucketName)
+	if !validS3BucketNameRe.MatchString(b) {
+		return "", "", fmt.Errorf("invalid external S3 bucket name %q", b)
+	}
+	p := ""
+	if bucketPrefix != nil {
+		raw := strings.TrimLeft(strings.TrimSpace(*bucketPrefix), "/")
+		if raw != "" {
+			parts := strings.Split(raw, "/")
+			cleaned := make([]string, 0, len(parts))
+			for _, seg := range parts {
+				if seg == "" {
+					continue
+				}
+				if seg == "." || seg == ".." {
+					return "", "", fmt.Errorf("invalid external S3 bucket prefix %q", *bucketPrefix)
+				}
+				cleaned = append(cleaned, seg)
+			}
+			if len(cleaned) > 0 {
+				p = strings.Join(cleaned, "/") + "/"
+			}
+		}
+	}
+	return b, p, nil
+}
 
 // volumeId becomes part of the host mount path and the S3 bucket name, so require
 // the canonical lowercase UUID form (rejects braced/URN/dashless/uppercase variants,
@@ -45,11 +86,15 @@ func (d *DockerClient) getVolumesMountPathBinds(ctx context.Context, volumes []d
 	// ensureVolumeFuseMounted runs mount-s3 and then waits up to 5s for the
 	// mount to become ready; doing them sequentially made create-time scale
 	// linearly with the number of mounted volumes.
-	uniqueMounts := make(map[string]string, len(volumes)) // volumeIdPrefixed -> baseMountPath
+	uniqueMounts := make(map[string]volumeMountTarget, len(volumes)) // volumeIdPrefixed -> mount target
 	mountBase := filepath.Clean(getVolumeMountBasePath())
 	for _, vol := range volumes {
 		if !isValidVolumeId(vol.VolumeId) {
 			return nil, fmt.Errorf("invalid volumeId %q: must be a volume UUID", vol.VolumeId)
+		}
+		extBucket, extPrefix, err := validateExternalBucketSpec(vol.BucketName, vol.BucketPrefix)
+		if err != nil {
+			return nil, err
 		}
 		volumeIdPrefixed := fmt.Sprintf("%s%s", volumeMountPrefix, vol.VolumeId)
 		if _, ok := uniqueMounts[volumeIdPrefixed]; !ok {
@@ -59,7 +104,12 @@ func (d *DockerClient) getVolumesMountPathBinds(ctx context.Context, volumes []d
 			if filepath.Dir(baseMountPath) != mountBase || filepath.Base(baseMountPath) != volumeIdPrefixed {
 				return nil, fmt.Errorf("invalid volumeId %q: resolves outside volume mount base", vol.VolumeId)
 			}
-			uniqueMounts[volumeIdPrefixed] = baseMountPath
+			uniqueMounts[volumeIdPrefixed] = volumeMountTarget{
+				volumeIdPrefixed: volumeIdPrefixed,
+				mountPath:        baseMountPath,
+				bucketName:       extBucket,
+				bucketPrefix:     extPrefix,
+			}
 		}
 	}
 
@@ -71,11 +121,11 @@ func (d *DockerClient) getVolumesMountPathBinds(ctx context.Context, volumes []d
 		errMu    sync.Mutex
 		firstErr error
 	)
-	for volumeIdPrefixed, baseMountPath := range uniqueMounts {
+	for _, target := range uniqueMounts {
 		wg.Add(1)
-		go func(volumeId, mountPath string) {
+		go func(t volumeMountTarget) {
 			defer wg.Done()
-			if err := d.ensureVolumeFuseMounted(mountCtx, volumeId, mountPath); err != nil {
+			if err := d.ensureVolumeFuseMounted(mountCtx, t); err != nil {
 				errMu.Lock()
 				if firstErr == nil {
 					firstErr = err
@@ -83,7 +133,7 @@ func (d *DockerClient) getVolumesMountPathBinds(ctx context.Context, volumes []d
 				}
 				errMu.Unlock()
 			}
-		}(volumeIdPrefixed, baseMountPath)
+		}(target)
 	}
 	wg.Wait()
 	if firstErr != nil {
@@ -95,7 +145,7 @@ func (d *DockerClient) getVolumesMountPathBinds(ctx context.Context, volumes []d
 	volumeMountPathBinds := make([]string, 0, len(volumes))
 	for _, vol := range volumes {
 		volumeIdPrefixed := fmt.Sprintf("%s%s", volumeMountPrefix, vol.VolumeId)
-		baseMountPath := uniqueMounts[volumeIdPrefixed]
+		baseMountPath := uniqueMounts[volumeIdPrefixed].mountPath
 
 		subpathStr := ""
 		if vol.Subpath != nil {
@@ -122,7 +172,9 @@ func (d *DockerClient) getVolumesMountPathBinds(ctx context.Context, volumes []d
 	return volumeMountPathBinds, nil
 }
 
-func (d *DockerClient) ensureVolumeFuseMounted(ctx context.Context, volumeId string, mountPath string) error {
+func (d *DockerClient) ensureVolumeFuseMounted(ctx context.Context, target volumeMountTarget) error {
+	volumeId := target.volumeIdPrefixed
+	mountPath := target.mountPath
 	d.volumeMutexesMutex.Lock()
 	volumeMutex, exists := d.volumeMutexes[volumeId]
 	if !exists {
@@ -148,9 +200,9 @@ func (d *DockerClient) ensureVolumeFuseMounted(ctx context.Context, volumeId str
 		return fmt.Errorf("failed to create mount directory %s: %s", mountPath, err)
 	}
 
-	d.logger.InfoContext(ctx, "mounting S3 volume", "volumeId", volumeId, "mountPath", mountPath)
+	d.logger.InfoContext(ctx, "mounting S3 volume", "volumeId", volumeId, "bucket", target.bucketName, "prefix", target.bucketPrefix, "mountPath", mountPath)
 
-	cmd := d.getMountCmd(ctx, volumeId, mountPath)
+	cmd := d.getMountCmd(ctx, target)
 	err = cmd.Run()
 	if err != nil {
 		if !dirExisted {
@@ -225,9 +277,21 @@ func (d *DockerClient) waitForMountReady(ctx context.Context, path string) error
 	return fmt.Errorf("mount did not become ready within timeout")
 }
 
-func (d *DockerClient) getMountCmd(ctx context.Context, volume string, path string) *exec.Cmd {
+func (d *DockerClient) getMountCmd(ctx context.Context, target volumeMountTarget) *exec.Cmd {
 	args := []string{"--allow-other", "--allow-delete", "--allow-overwrite", "--file-mode", "0666", "--dir-mode", "0777"}
-	args = append(args, volume, path)
+	if target.bucketName != "" {
+		if target.bucketPrefix != "" {
+			args = append(args, "--prefix", target.bucketPrefix, target.bucketName, target.mountPath)
+		} else {
+			args = append(args, target.bucketName, target.mountPath)
+		}
+	} else if d.volumeSharedBucket != "" {
+		rawVolumeId := strings.TrimPrefix(target.volumeIdPrefixed, volumeMountPrefix)
+		prefix := fmt.Sprintf("%s%s/", d.volumeSharedBucketPrefix, rawVolumeId)
+		args = append(args, "--prefix", prefix, d.volumeSharedBucket, target.mountPath)
+	} else {
+		args = append(args, target.volumeIdPrefixed, target.mountPath)
+	}
 
 	var envVars []string
 	if d.awsEndpointUrl != "" {

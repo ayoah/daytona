@@ -23,6 +23,7 @@ import { ForkSandboxDto } from '../dto/fork-sandbox.dto'
 import { ResizeSandboxDto } from '../dto/resize-sandbox.dto'
 import { SandboxState } from '../enums/sandbox-state.enum'
 import { SandboxClass } from '../enums/sandbox-class.enum'
+import { parseExternalVolumeBuckets } from '../common/volume-bucket-mapping'
 import { isRegistryBasedSandboxClass } from '../utils/sandbox-class.util'
 import { OpenFeature } from '@openfeature/server-sdk'
 import { FeatureFlags } from '../../common/constants/feature-flags'
@@ -3255,12 +3256,25 @@ export class SandboxService {
     const volumeIdOrNames = volumes.map((volume) => volume.volumeId)
     const foundVolumes = await this.volumeService.getVolumesByIdOrName(organizationId, volumeIdOrNames)
 
+    const externalBuckets = parseExternalVolumeBuckets(process.env.VOLUME_EXTERNAL_BUCKETS)
     const resolved = volumes.map((volume) => {
       const matchedVolume = foundVolumes.get(volume.volumeId)
       if (matchedVolume === undefined || !isValidUuid(matchedVolume.id)) {
         throw new BadRequestError(`Volume '${volume.volumeId}' could not be resolved to a valid volume ID`)
       }
-      return { ...volume, volumeId: matchedVolume.id }
+      const entry: SandboxVolume = {
+        volumeId: matchedVolume.id,
+        mountPath: volume.mountPath,
+        ...(volume.subpath !== undefined ? { subpath: volume.subpath } : {}),
+      }
+      const external = externalBuckets.get(matchedVolume.name)
+      if (external) {
+        entry.bucketName = external.bucketName
+        if (external.bucketPrefix) {
+          entry.bucketPrefix = external.bucketPrefix
+        }
+      }
+      return entry
     })
 
     try {

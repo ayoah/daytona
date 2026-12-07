@@ -51,6 +51,8 @@ type DockerClientConfig struct {
 	UdpPublicHost                string
 	UdpPortStart                 int
 	UdpPortEnd                   int
+	VolumeSharedBucket           string
+	VolumeSharedBucketPrefix     string
 }
 
 func NewDockerClient(ctx context.Context, config DockerClientConfig) (*DockerClient, error) {
@@ -172,6 +174,8 @@ func NewDockerClient(ctx context.Context, config DockerClientConfig) (*DockerCli
 		gpuType:                      gpuType,
 		gpuAllocator:                 newGpuAllocator(gpuCount),
 		udpAllocator:                 newUdpAllocator(config.UdpPortPoolEnabled, config.UdpPublicHost, config.UdpPortStart, config.UdpPortEnd),
+		volumeSharedBucket:           config.VolumeSharedBucket,
+		volumeSharedBucketPrefix:     config.VolumeSharedBucketPrefix,
 		filesystem:                   filesystem,
 		mountKvmToAndroidSandbox:     config.MountKvmToAndroidSandbox,
 	}, nil
@@ -244,5 +248,7 @@ type DockerClient struct {
 	gpuType                      string
 	gpuAllocator                 *gpuAllocator
 	udpAllocator                 *udpAllocator
+	volumeSharedBucket           string
+	volumeSharedBucketPrefix     string
 	mountKvmToAndroidSandbox     bool
 }

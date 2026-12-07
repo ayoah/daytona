@@ -9,12 +9,19 @@ import { Repository, In } from 'typeorm'
 import { Volume } from '../entities/volume.entity'
 import { VolumeState } from '../enums/volume-state.enum'
 import { Cron, CronExpression, SchedulerRegistry } from '@nestjs/schedule'
-import { S3Client, CreateBucketCommand, ListBucketsCommand, PutBucketTaggingCommand } from '@aws-sdk/client-s3'
+import {
+  S3Client,
+  CreateBucketCommand,
+  HeadBucketCommand,
+  ListBucketsCommand,
+  PutBucketTaggingCommand,
+} from '@aws-sdk/client-s3'
 import { InjectRedis } from '@nestjs-modules/ioredis'
 import { Redis } from 'ioredis'
 import { RedisLockProvider } from '../common/redis-lock.provider'
+import { ExternalVolumeBucketTarget, parseExternalVolumeBuckets } from '../common/volume-bucket-mapping'
 import { TypedConfigService } from '../../config/typed-config.service'
-import { deleteS3Bucket } from '../../common/utils/delete-s3-bucket'
+import { deleteS3Bucket, deleteS3Prefix } from '../../common/utils/delete-s3-bucket'
 
 import { TrackableJobExecutions } from '../../common/interfaces/trackable-job-executions'
 import { TrackJobExecution } from '../../common/decorators/track-job-execution.decorator'
@@ -34,6 +41,9 @@ export class VolumeManager
   private processingVolumes: Set<string> = new Set()
   private skipTestConnection = false
   private s3Client: S3Client | null = null
+  private readonly sharedBucket: string | null = null
+  private readonly sharedBucketPrefix: string = 'volumes/'
+  private readonly externalBuckets: Map<string, ExternalVolumeBucketTarget> = new Map()
 
   constructor(
     @InjectRepository(Volume)
@@ -53,6 +63,22 @@ export class VolumeManager
     const secretAccessKey = this.configService.getOrThrow('s3.secretKey')
     this.skipTestConnection = this.configService.get('skipConnections')
 
+    const explicitSharedBucket = (process.env.VOLUME_SHARED_BUCKET || '').trim()
+    const useDefaultBucket = process.env.VOLUME_USE_DEFAULT_BUCKET === 'true'
+    if (explicitSharedBucket) {
+      this.sharedBucket = explicitSharedBucket
+    } else if (useDefaultBucket) {
+      const defaultBucket = (this.configService.get('s3.defaultBucket') || '').trim()
+      if (!defaultBucket) {
+        throw new Error('VOLUME_USE_DEFAULT_BUCKET=true requires S3_DEFAULT_BUCKET to be set')
+      }
+      this.sharedBucket = defaultBucket
+    }
+
+    const rawPrefix = (process.env.VOLUME_SHARED_BUCKET_PREFIX ?? 'volumes/').trim().replace(/^\/+/, '')
+    this.sharedBucketPrefix = rawPrefix ? (rawPrefix.endsWith('/') ? rawPrefix : `${rawPrefix}/`) : ''
+    this.externalBuckets = parseExternalVolumeBuckets(process.env.VOLUME_EXTERNAL_BUCKETS)
+
     // Default to virtual-hosted-style (forcePathStyle: false) for Aliyun OSS compatibility.
     // Set S3_FORCE_PATH_STYLE=true when targeting MinIO or path-style S3 endpoints.
     const forcePathStyle = process.env.S3_FORCE_PATH_STYLE === 'true'
@@ -66,6 +92,22 @@ export class VolumeManager
       },
       forcePathStyle,
     })
+
+    if (this.sharedBucket) {
+      this.logger.log(
+        `Shared volume bucket mode enabled: bucket=${this.sharedBucket}, prefix=${this.sharedBucketPrefix}`,
+      )
+    }
+    if (this.externalBuckets.size > 0) {
+      const mappings = Array.from(this.externalBuckets.entries())
+        .map(([name, t]) => `${name}->${t.bucketName}${t.bucketPrefix ? '/' + t.bucketPrefix : ''}`)
+        .join(', ')
+      this.logger.log(`External volume bucket mappings enabled: ${mappings}`)
+    }
+  }
+
+  private getSharedVolumePrefix(volumeId: string): string {
+    return `${this.sharedBucketPrefix}${volumeId}/`
   }
 
   async onModuleInit() {
@@ -99,6 +141,11 @@ export class VolumeManager
 
   private async testConnection() {
     try {
+      if (this.sharedBucket) {
+        await this.s3Client.send(new HeadBucketCommand({ Bucket: this.sharedBucket }))
+        this.logger.debug(`Successfully verified shared volume S3 bucket: ${this.sharedBucket}`)
+        return
+      }
       // Try a simple operation to test the connection
       const command = new ListBucketsCommand({})
       await this.s3Client.send(command)
@@ -195,36 +242,45 @@ export class VolumeManager
       // Refresh lock before S3 operation
       await this.redis.setex(lockKey, 30, '1')
 
-      // Create bucket in Minio/S3
-      const createBucketCommand = new CreateBucketCommand({
-        Bucket: volume.getBucketName(),
-      })
+      const externalTarget = this.externalBuckets.get(volume.name)
+      if (externalTarget) {
+        // External pre-created bucket mode: verify bucket exists; never create a new bucket.
+        await this.s3Client.send(new HeadBucketCommand({ Bucket: externalTarget.bucketName }))
+      } else if (this.sharedBucket) {
+        // Shared-bucket mode: never create per-volume buckets; verify the pre-created bucket exists.
+        await this.s3Client.send(new HeadBucketCommand({ Bucket: this.sharedBucket }))
+      } else {
+        // Create bucket in Minio/S3
+        const createBucketCommand = new CreateBucketCommand({
+          Bucket: volume.getBucketName(),
+        })
 
-      await this.s3Client.send(createBucketCommand)
+        await this.s3Client.send(createBucketCommand)
 
-      // Aliyun OSS rejects S3 PutBucketTagging with OperationNotSupported; skip unless explicitly enabled.
-      if (process.env.S3_ENABLE_BUCKET_TAGGING === 'true') {
-        await this.s3Client.send(
-          new PutBucketTaggingCommand({
-            Bucket: volume.getBucketName(),
-            Tagging: {
-              TagSet: [
-                {
-                  Key: 'VolumeId',
-                  Value: volume.id,
-                },
-                {
-                  Key: 'OrganizationId',
-                  Value: volume.organizationId,
-                },
-                {
-                  Key: 'Environment',
-                  Value: this.configService.get('environment'),
-                },
-              ],
-            },
-          }),
-        )
+        // Aliyun OSS rejects S3 PutBucketTagging with OperationNotSupported; skip unless explicitly enabled.
+        if (process.env.S3_ENABLE_BUCKET_TAGGING === 'true') {
+          await this.s3Client.send(
+            new PutBucketTaggingCommand({
+              Bucket: volume.getBucketName(),
+              Tagging: {
+                TagSet: [
+                  {
+                    Key: 'VolumeId',
+                    Value: volume.id,
+                  },
+                  {
+                    Key: 'OrganizationId',
+                    Value: volume.organizationId,
+                  },
+                  {
+                    Key: 'Environment',
+                    Value: this.configService.get('environment'),
+                  },
+                ],
+              },
+            }),
+          )
+        }
       }
 
       // Refresh lock before final state update
@@ -260,16 +316,27 @@ export class VolumeManager
       // Refresh lock before S3 operation
       await this.redis.setex(lockKey, 30, '1')
 
-      // Delete bucket from Minio/S3
-      try {
-        await deleteS3Bucket(this.s3Client, volume.getBucketName())
-      } catch (error) {
-        if (error.name === 'NoSuchBucket') {
-          this.logger.warn(`Bucket for volume ${volume.id} does not exist, treating as already deleted`)
-        } else if (error.name === 'BucketNotEmpty') {
-          throw new Error('Volume deletion failed because the bucket is not empty. You may retry deletion.')
-        } else {
-          throw error
+      const externalTarget = this.externalBuckets.get(volume.name)
+      if (externalTarget) {
+        // External pre-created bucket mode: never delete the bucket or its objects (owned by external services).
+        this.logger.log(
+          `Skipping S3 deletion for external volume ${volume.id} (name=${volume.name}, bucket=${externalTarget.bucketName})`,
+        )
+      } else if (this.sharedBucket) {
+        // Shared-bucket mode: delete only this volume's prefix, never the shared bucket itself.
+        await deleteS3Prefix(this.s3Client, this.sharedBucket, this.getSharedVolumePrefix(volume.id))
+      } else {
+        // Delete bucket from Minio/S3
+        try {
+          await deleteS3Bucket(this.s3Client, volume.getBucketName())
+        } catch (error) {
+          if (error.name === 'NoSuchBucket') {
+            this.logger.warn(`Bucket for volume ${volume.id} does not exist, treating as already deleted`)
+          } else if (error.name === 'BucketNotEmpty') {
+            throw new Error('Volume deletion failed because the bucket is not empty. You may retry deletion.')
+          } else {
+            throw error
+          }
         }
       }
 

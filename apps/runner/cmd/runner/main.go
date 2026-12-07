@@ -178,6 +178,8 @@ func run() int {
 		UdpPublicHost:                cfg.UdpPublicHost,
 		UdpPortStart:                 cfg.UdpPortStart,
 		UdpPortEnd:                   cfg.UdpPortEnd,
+		VolumeSharedBucket:           cfg.VolumeSharedBucket,
+		VolumeSharedBucketPrefix:     cfg.VolumeSharedBucketPrefix,
 	})
 	if err != nil {
 		logger.Error("Error creating Docker client wrapper", "error", err)

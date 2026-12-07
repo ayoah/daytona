@@ -71,6 +71,9 @@ type Config struct {
 	UdpPublicHost                      string        `envconfig:"UDP_PUBLIC_HOST" validate:"omitempty,hostname|ip"`
 	UdpPortStart                       int           `envconfig:"UDP_PORT_START" default:"0"`
 	UdpPortEnd                         int           `envconfig:"UDP_PORT_END" default:"0"`
+	VolumeSharedBucket                 string        `envconfig:"VOLUME_SHARED_BUCKET"`
+	VolumeUseDefaultBucket             bool          `envconfig:"VOLUME_USE_DEFAULT_BUCKET" default:"false"`
+	VolumeSharedBucketPrefix           string        `envconfig:"VOLUME_SHARED_BUCKET_PREFIX" default:"volumes/"`
 }
 
 var DEFAULT_API_PORT int = 8080
@@ -133,6 +136,19 @@ func GetConfig() (*Config, error) {
 			return nil, fmt.Errorf("invalid UDP port range %d-%d (must satisfy 1024 <= start <= end <= 65535)", config.UdpPortStart, config.UdpPortEnd)
 		}
 	}
+
+	config.VolumeSharedBucket = strings.TrimSpace(config.VolumeSharedBucket)
+	if config.VolumeSharedBucket == "" && config.VolumeUseDefaultBucket {
+		config.VolumeSharedBucket = strings.TrimSpace(config.AWSDefaultBucket)
+		if config.VolumeSharedBucket == "" {
+			return nil, fmt.Errorf("AWS_DEFAULT_BUCKET is required when VOLUME_USE_DEFAULT_BUCKET=true")
+		}
+	}
+	trimmedPrefix := strings.TrimLeft(strings.TrimSpace(config.VolumeSharedBucketPrefix), "/")
+	if trimmedPrefix != "" && !strings.HasSuffix(trimmedPrefix, "/") {
+		trimmedPrefix += "/"
+	}
+	config.VolumeSharedBucketPrefix = trimmedPrefix
 
 	return config, nil
 }

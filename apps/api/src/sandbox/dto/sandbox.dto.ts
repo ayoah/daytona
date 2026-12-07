@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0
  */
 
-import { ApiProperty, ApiPropertyOptional, ApiSchema } from '@nestjs/swagger'
+import { ApiHideProperty, ApiProperty, ApiPropertyOptional, ApiSchema } from '@nestjs/swagger'
 import { SandboxState } from '../enums/sandbox-state.enum'
 import { IsEnum, IsNotEmpty, IsOptional, IsString } from 'class-validator'
 import { BackupState } from '../enums/backup-state.enum'
@@ -41,6 +41,14 @@ export class SandboxVolume {
   @IsOptional()
   @IsString()
   subpath?: string
+
+  // Server-resolved external S3/OSS bucket override from VOLUME_EXTERNAL_BUCKETS.
+  // Intentionally has no class-validator decorator and is always overwritten in resolveVolumes.
+  @ApiHideProperty()
+  bucketName?: string
+
+  @ApiHideProperty()
+  bucketPrefix?: string
 }
 
 @ApiSchema({ name: 'Sandbox' })

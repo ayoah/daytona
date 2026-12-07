@@ -569,7 +569,13 @@ export class SandboxStartAction extends SandboxAction {
       const metadata: { [key: string]: string } = { ...organization?.sandboxMetadata }
       if (sandbox.volumes?.length) {
         metadata['volumes'] = JSON.stringify(
-          sandbox.volumes.map((v) => ({ volumeId: v.volumeId, mountPath: v.mountPath, subpath: v.subpath })),
+          sandbox.volumes.map((v) => ({
+            volumeId: v.volumeId,
+            mountPath: v.mountPath,
+            subpath: v.subpath,
+            ...(v.bucketName ? { bucketName: v.bucketName } : {}),
+            ...(v.bucketPrefix ? { bucketPrefix: v.bucketPrefix } : {}),
+          })),
         )
       }
 

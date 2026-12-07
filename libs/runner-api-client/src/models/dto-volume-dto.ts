@@ -15,6 +15,8 @@
 
 
 export interface DtoVolumeDTO {
+    'bucketName'?: string;
+    'bucketPrefix'?: string;
     'mountPath'?: string;
     'subpath'?: string;
     'volumeId'?: string;
