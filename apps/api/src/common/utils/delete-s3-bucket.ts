@@ -71,7 +71,9 @@ export async function deleteS3Prefix(s3: S3Client, bucket: string, prefix: strin
       versionIdMarker = versions.NextVersionIdMarker
     } while (keyMarker || versionIdMarker)
   } catch (error) {
-    if (error?.name !== 'NotImplemented' && error?.name !== 'NoSuchKey') {
+    // Aliyun OSS returns AccessDenied when the RAM user lacks oss:ListObjectVersions
+    // on unversioned buckets; fall through to ListObjectsV2 + DeleteObject cleanup.
+    if (error?.name !== 'NotImplemented' && error?.name !== 'NoSuchKey' && error?.name !== 'AccessDenied') {
       throw error
     }
   }
